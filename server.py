@@ -1,0 +1,445 @@
+#!/usr/bin/env python3
+"""
+HomeBoard - a self-hosted DAKboard replacement for Raspberry Pi.
+
+Fetches calendars (iCal/ICS links), weather (Open-Meteo), NWS alerts and RSS news,
+then serves a full-screen dashboard page at http://localhost:8080
+Only needs Python 3.9+ and python3-dateutil (installed by install.sh).
+"""
+import json, os, re, sys, threading, time, html, logging
+import urllib.request, urllib.parse
+import xml.etree.ElementTree as ET
+from datetime import datetime, date, timedelta, timezone
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from zoneinfo import ZoneInfo
+
+try:
+    from dateutil.rrule import rrulestr
+except ImportError:  # recurring events won't expand without it
+    rrulestr = None
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+WEB = os.path.join(BASE, "web")
+CONFIG_PATH = os.environ.get("HOMEBOARD_CONFIG", os.path.join(BASE, "config.json"))
+UA = "HomeBoard/1.0 (personal Raspberry Pi dashboard)"
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("homeboard")
+
+
+def load_config():
+    with open(CONFIG_PATH) as f:
+        return json.load(f)
+
+
+def fetch(url, timeout=20, accept=None):
+    if url.startswith("file://") or os.path.exists(url):
+        path = url[7:] if url.startswith("file://") else url
+        with open(path, "rb") as f:
+            return f.read()
+    if url.startswith("webcal://"):
+        url = "https://" + url[len("webcal://"):]
+    req = urllib.request.Request(url, headers={"User-Agent": UA, **({"Accept": accept} if accept else {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+# ---------------------------------------------------------------- calendar (ICS)
+
+def ics_unfold(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\n[ \t]", "", text).split("\n")
+
+
+def ics_unescape(v):
+    return v.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+
+
+def parse_line(line):
+    # NAME;PARAM=VAL;PARAM2="x:y":VALUE  (colons can appear inside quoted params)
+    in_q, split = False, None
+    for i, ch in enumerate(line):
+        if ch == '"':
+            in_q = not in_q
+        elif ch == ":" and not in_q:
+            split = i
+            break
+    if split is None:
+        return None, {}, ""
+    head, value = line[:split], line[split + 1:]
+    parts = head.split(";")
+    params = {}
+    for p in parts[1:]:
+        if "=" in p:
+            k, v = p.split("=", 1)
+            params[k.upper()] = v.strip('"')
+    return parts[0].upper(), params, value
+
+
+def parse_dt(value, params, local_tz):
+    """Returns (datetime-or-date, is_all_day). Timed values are tz-aware."""
+    value = value.strip()
+    if params.get("VALUE") == "DATE" or re.fullmatch(r"\d{8}", value):
+        return datetime.strptime(value[:8], "%Y%m%d").date(), True
+    if value.endswith("Z"):
+        return datetime.strptime(value[:15], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc), False
+    tz = local_tz
+    if "TZID" in params:
+        try:
+            tz = ZoneInfo(params["TZID"])
+        except Exception:
+            tz = WINDOWS_TZ.get(params["TZID"], local_tz)
+    return datetime.strptime(value[:15], "%Y%m%dT%H%M%S").replace(tzinfo=tz), False
+
+
+# Outlook/Exchange feeds sometimes use Windows zone names
+WINDOWS_TZ = {k: ZoneInfo(v) for k, v in {
+    "Central Standard Time": "America/Chicago", "Eastern Standard Time": "America/New_York",
+    "Mountain Standard Time": "America/Denver", "Pacific Standard Time": "America/Los_Angeles",
+    "US Mountain Standard Time": "America/Phoenix", "UTC": "UTC",
+}.items()}
+
+
+def parse_duration(v):
+    m = re.fullmatch(r"([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", v.strip())
+    if not m:
+        return timedelta(0)
+    sign = -1 if m.group(1) == "-" else 1
+    w, d, h, mi, s = (int(x) if x else 0 for x in m.groups()[1:])
+    return sign * timedelta(weeks=w, days=d, hours=h, minutes=mi, seconds=s)
+
+
+def parse_ics(text, local_tz):
+    events, cur, depth = [], None, 0
+    for line in ics_unfold(text):
+        if line == "BEGIN:VEVENT":
+            cur, depth = {"exdates": set(), "summary": ""}, 0
+            continue
+        if cur is None:
+            continue
+        if line.startswith("BEGIN:"):  # nested VALARM etc.
+            depth += 1
+            continue
+        if line.startswith("END:") and depth:
+            depth -= 1
+            continue
+        if line == "END:VEVENT":
+            events.append(cur)
+            cur = None
+            continue
+        if depth:
+            continue
+        name, params, value = parse_line(line)
+        if name == "SUMMARY":
+            cur["summary"] = ics_unescape(value)
+        elif name == "LOCATION":
+            cur["location"] = ics_unescape(value)
+        elif name == "DTSTART":
+            cur["start"], cur["all_day"] = parse_dt(value, params, local_tz)
+        elif name == "DTEND":
+            cur["end"], _ = parse_dt(value, params, local_tz)
+        elif name == "DURATION":
+            cur["duration"] = parse_duration(value)
+        elif name == "RRULE":
+            cur["rrule"] = value
+        elif name == "EXDATE":
+            for v in value.split(","):
+                d, _ = parse_dt(v, params, local_tz)
+                cur["exdates"].add(_key(d))
+        elif name == "RECURRENCE-ID":
+            d, _ = parse_dt(value, params, local_tz)
+            cur["recurrence_id"] = _key(d)
+        elif name == "UID":
+            cur["uid"] = value
+        elif name == "STATUS":
+            cur["status"] = value.upper()
+    return events
+
+
+def _key(d):
+    """Comparable key for matching EXDATE / RECURRENCE-ID to an occurrence."""
+    if isinstance(d, datetime):
+        return d.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    return d.strftime("%Y%m%d")
+
+
+def _fix_until(rule, aware):
+    def repl(m):
+        v = m.group(1)
+        if aware:
+            if re.fullmatch(r"\d{8}", v):
+                return "UNTIL=" + v + "T235959Z"
+            return "UNTIL=" + (v if v.endswith("Z") else v + "Z")
+        v = v.rstrip("Z")
+        return "UNTIL=" + (v if "T" in v else v + "T235959")
+    return re.sub(r"UNTIL=([0-9TZ]+)", repl, rule)
+
+
+def _until_local(rule, tz):
+    """Convert a UTC UNTIL into naive wall-clock time in tz (rule is expanded naive)."""
+    def repl(m):
+        v = m.group(1)
+        if v.endswith("Z"):
+            u = datetime.strptime(v[:15], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+            return "UNTIL=" + u.astimezone(tz).strftime("%Y%m%dT%H%M%S")
+        return "UNTIL=" + (v if "T" in v else v + "T235959")
+    return re.sub(r"UNTIL=([0-9TZ]+)", repl, rule)
+
+
+def expand_events(events, win_start, win_end, local_tz):
+    """Yield (start, end, all_day, event) occurrences overlapping [win_start, win_end) (local dates)."""
+    overrides = {}
+    for e in events:
+        if "recurrence_id" in e and e.get("uid"):
+            overrides.setdefault(e["uid"], set()).add(e["recurrence_id"])
+
+    ws = datetime.combine(win_start, datetime.min.time(), local_tz)
+    we = datetime.combine(win_end, datetime.min.time(), local_tz)
+    out = []
+    for e in events:
+        if "start" not in e or e.get("status") == "CANCELLED":
+            continue
+        start, all_day = e["start"], e["all_day"]
+        if "end" in e:
+            length = e["end"] - start
+        elif "duration" in e:
+            length = e["duration"]
+        else:
+            length = timedelta(days=1) if all_day else timedelta(0)
+
+        starts = []
+        if e.get("rrule") and "recurrence_id" not in e and rrulestr:
+            try:
+                if all_day:
+                    dt0 = datetime.combine(start, datetime.min.time())
+                    rule = rrulestr(_fix_until(e["rrule"], False), dtstart=dt0)
+                    lo = datetime.combine(win_start, datetime.min.time()) - length - timedelta(days=1)
+                    hi = datetime.combine(win_end, datetime.min.time())
+                    starts = [d.date() for d in rule.between(lo, hi, inc=True)]
+                else:
+                    # expand in the event's own zone (naive wall-clock) so DST keeps the same local time
+                    tz = start.tzinfo
+                    naive0 = start.astimezone(tz).replace(tzinfo=None)
+                    rule = rrulestr(_until_local(e["rrule"], tz), dtstart=naive0)
+                    lo = (ws - length - timedelta(days=1)).astimezone(tz).replace(tzinfo=None)
+                    hi = we.astimezone(tz).replace(tzinfo=None)
+                    starts = [d.replace(tzinfo=tz) for d in rule.between(lo, hi, inc=True)]
+            except Exception as ex:
+                log.warning("RRULE problem on %r: %s", e.get("summary"), ex)
+                starts = [start]
+        else:
+            starts = [start]
+
+        skip = e["exdates"] | overrides.get(e.get("uid"), set()) if "recurrence_id" not in e else set()
+        for s in starts:
+            if _key(s) in skip:
+                continue
+            end = s + length
+            if all_day:
+                s_dt = datetime.combine(s, datetime.min.time(), local_tz)
+                e_dt = datetime.combine(end, datetime.min.time(), local_tz)
+            else:
+                s_dt, e_dt = s, end
+            if e_dt <= ws or s_dt >= we:
+                if not (s_dt == e_dt and ws <= s_dt < we):
+                    continue
+            out.append((s_dt, e_dt, all_day, e))
+    return out
+
+
+def build_agenda(cfg):
+    tz = ZoneInfo(cfg.get("timezone", "America/Chicago"))
+    days = int(cfg.get("agenda_days", 5))
+    today = datetime.now(tz).date()
+    end = today + timedelta(days=days)
+    buckets = {today + timedelta(days=i): [] for i in range(days)}
+    errors = []
+    for cal in cfg.get("calendars", []):
+        try:
+            text = fetch(cal["url"]).decode("utf-8", "replace")
+            events = parse_ics(text, tz)
+        except Exception as ex:
+            errors.append(f"Calendar '{cal.get('name', '?')}': {ex}")
+            log.warning("calendar %s failed: %s", cal.get("name"), ex)
+            continue
+        for s, e, all_day, ev in expand_events(events, today, end, tz):
+            s_l, e_l = s.astimezone(tz), e.astimezone(tz)
+            last = (e_l - timedelta(seconds=1)).date() if e_l > s_l else s_l.date()
+            d = s_l.date()
+            while d <= last:
+                if d in buckets:
+                    timed = not all_day and d == s_l.date()
+                    buckets[d].append({
+                        "title": ev["summary"] or "(no title)",
+                        "allDay": not timed,
+                        "time": s_l.strftime("%-I:%M %p") if timed else "All day",
+                        "sort": s_l.timestamp() if timed else 0,
+                        "color": cal.get("color", "#4caf50"),
+                        "calendar": cal.get("name", ""),
+                    })
+                d += timedelta(days=1)
+    agenda = []
+    for d in sorted(buckets):
+        evs = sorted(buckets[d], key=lambda x: (not x["allDay"], x["sort"], x["title"]))
+        delta = (d - today).days
+        label = "Today" if delta == 0 else "Tomorrow" if delta == 1 else d.strftime("%A")
+        agenda.append({"date": d.isoformat(), "day": d.day, "label": label, "events": evs})
+    return agenda, errors
+
+
+# ---------------------------------------------------------------- weather + alerts
+
+def get_weather(cfg):
+    w = cfg["weather"]
+    q = {
+        "latitude": w["lat"], "longitude": w["lon"], "timezone": cfg.get("timezone", "auto"),
+        "current": "temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+        "forecast_days": int(w.get("forecast_days", 4)),
+        "temperature_unit": "fahrenheit" if w.get("units", "imperial") == "imperial" else "celsius",
+        "wind_speed_unit": "mph" if w.get("units", "imperial") == "imperial" else "kmh",
+    }
+    data = json.loads(fetch("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q)))
+    c, d = data["current"], data["daily"]
+    days = []
+    for i, day in enumerate(d["time"]):
+        dd = date.fromisoformat(day)
+        days.append({
+            "label": "Today" if i == 0 else dd.strftime("%a"),
+            "code": d["weather_code"][i], "hi": round(d["temperature_2m_max"][i]),
+            "lo": round(d["temperature_2m_min"][i]), "pop": d["precipitation_probability_max"][i],
+        })
+    return {
+        "temp": round(c["temperature_2m"]), "feels": round(c["apparent_temperature"]),
+        "code": c["weather_code"], "isDay": bool(c["is_day"]), "humidity": c["relative_humidity_2m"],
+        "wind": round(c["wind_speed_10m"]), "days": days,
+        "sunrise": d["sunrise"][0][-5:], "sunset": d["sunset"][0][-5:],
+    }
+
+
+def get_alerts(cfg):
+    w = cfg["weather"]
+    url = f"https://api.weather.gov/alerts/active?point={w['lat']:.4f},{w['lon']:.4f}"
+    data = json.loads(fetch(url, accept="application/geo+json"))
+    alerts = []
+    for f in data.get("features", []):
+        p = f["properties"]
+        exp = p.get("ends") or p.get("expires")
+        alerts.append({
+            "event": p.get("event", "Alert"), "headline": p.get("headline", ""),
+            "description": re.sub(r"\s+", " ", p.get("description") or "")[:400],
+            "severity": p.get("severity", ""),
+            "expires": datetime.fromisoformat(exp).strftime("%b %-d %-I:%M %p") if exp else "",
+        })
+    return alerts[: int(cfg.get("max_alerts", 3))]
+
+
+# ---------------------------------------------------------------- news (RSS / Atom)
+
+def strip_html(s):
+    s = re.sub(r"<[^>]+>", " ", s or "")
+    return re.sub(r"\s+", " ", html.unescape(s)).strip()
+
+
+def get_news(cfg):
+    items = []
+    for feed in cfg.get("news_feeds", []):
+        try:
+            root = ET.fromstring(fetch(feed["url"]))
+        except Exception as ex:
+            log.warning("feed %s failed: %s", feed.get("name"), ex)
+            continue
+        ns = {"a": "http://www.w3.org/2005/Atom"}
+        nodes = root.findall(".//item") or root.findall(".//a:entry", ns)
+        for n in nodes[: int(feed.get("max", 8))]:
+            title = n.findtext("title") or n.findtext("a:title", namespaces=ns) or ""
+            desc = n.findtext("description") or n.findtext("a:summary", namespaces=ns) or ""
+            desc = strip_html(desc)
+            if len(desc) > 320:
+                desc = desc[:317].rsplit(" ", 1)[0] + "…"
+            items.append({"source": feed.get("name", ""), "title": strip_html(title), "summary": desc})
+    return items
+
+
+# ---------------------------------------------------------------- refresh loop
+
+STATE = {"agenda": [], "weather": None, "alerts": [], "news": [], "errors": {}, "updated": None}
+LOCK = threading.Lock()
+JOBS = {  # name: (function, refresh seconds)
+    "agenda": (lambda c: build_agenda(c), 600),
+    "weather": (get_weather, 900),
+    "alerts": (get_alerts, 300),
+    "news": (get_news, 1800),
+}
+
+
+def refresher():
+    last = {k: 0 for k in JOBS}
+    while True:
+        try:
+            cfg = load_config()
+        except Exception as ex:
+            log.error("config.json problem: %s", ex)
+            time.sleep(30)
+            continue
+        for name, (fn, every) in JOBS.items():
+            if name in ("weather", "alerts") and "weather" not in cfg:
+                continue
+            if time.time() - last[name] < every:
+                continue
+            try:
+                result = fn(cfg)
+                with LOCK:
+                    if name == "agenda":
+                        STATE["agenda"], cal_errs = result
+                        STATE["errors"]["calendar"] = "; ".join(cal_errs) or None
+                    else:
+                        STATE[name] = result
+                        STATE["errors"][name] = None
+                    STATE["updated"] = datetime.now().isoformat(timespec="seconds")
+                last[name] = time.time()
+            except Exception as ex:  # keep showing the last good data
+                log.warning("%s refresh failed: %s", name, ex)
+                with LOCK:
+                    STATE["errors"][name] = str(ex)
+                last[name] = time.time() - every + 60  # retry in a minute
+        time.sleep(5)
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=WEB, **kw)
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/api/data"):
+            try:
+                cfg = load_config()
+            except Exception:
+                cfg = {}
+            with LOCK:
+                payload = dict(STATE, countdowns=cfg.get("countdowns", []),
+                               display=cfg.get("display", {}), timezone=cfg.get("timezone"))
+                body = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        return super().do_GET()
+
+
+def main():
+    cfg = load_config()
+    threading.Thread(target=refresher, daemon=True).start()
+    host, port = cfg.get("host", "0.0.0.0"), int(cfg.get("port", 8080))
+    log.info("HomeBoard running at http://%s:%d", host, port)
+    ThreadingHTTPServer((host, port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

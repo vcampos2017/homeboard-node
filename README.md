@@ -1,0 +1,49 @@
+# HomeBoard — a DIY DAKboard replacement for Raspberry Pi
+
+Shows your calendars (5-day agenda), a big clock, a countdown, current weather + forecast,
+National Weather Service alerts, and rotating news headlines. No subscription, no accounts.
+
+- Weather: Open-Meteo (free, no key). Alerts: api.weather.gov (free, no key).
+- Calendars: any iCal/ICS link (Google, Outlook, iCloud, school calendars).
+- News: any RSS/Atom feed.
+
+## Install on the Pi (Raspberry Pi OS with desktop)
+
+```bash
+cd ~
+git clone https://github.com/vcampos2017/homeboard-node.git
+cd homeboard-node
+./install.sh
+nano config.json           # add your calendar links (see below)
+sudo reboot
+```
+
+After reboot the Pi opens the board full-screen. You can also view it from any
+computer on your network at `http://<pi-ip>:8080`.
+
+## Getting your Google Calendar link
+Google Calendar (on a computer) → Settings → click the calendar on the left →
+**Integrate calendar** → copy **Secret address in iCal format**. Paste it as a `url`
+in `config.json`. Repeat for each calendar and give each its own `color`.
+(Keep that link private: anyone with it can read the calendar.)
+
+## Updating
+```bash
+cd ~/homeboard-node && git pull && sudo systemctl restart homeboard
+```
+
+## Your secrets stay on the Pi
+`config.json` holds your private calendar links and is listed in `.gitignore`, so git never uploads it.
+Only `config.example.json` (no secrets) lives in this repo.
+
+## Config tips
+- `countdowns`: the nearest upcoming one is shown. `"yearly": true` repeats every year.
+- `weather.lat/lon`: set to your neighborhood for more accurate alerts.
+- `display.clock_24h`: `true` for 24-hour time.
+- Changes are picked up automatically within ~10 minutes; to apply now:
+  `sudo systemctl restart homeboard`, then the page refreshes itself within a minute.
+
+## Troubleshooting
+- Server log: `journalctl -u homeboard -f`
+- Errors fetching a calendar/feed show as tiny grey text in the bottom-right corner.
+- Exit kiosk: `Alt+F4` (keyboard plugged in), or `pkill chromium` over SSH.

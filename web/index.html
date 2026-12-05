@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HomeBoard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --fg:#f2f2f2; --dim:#9a9a9a; --line:#2a2a2a; --alert:#7a1010; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { background:#000; color:var(--fg); height:100%; overflow:hidden;
+    font-family:"Roboto","Helvetica Neue",Arial,sans-serif; cursor:none; }
+  #board { display:grid; height:100vh; padding:1.6vh 1.6vw; gap:1.4vh 2vw;
+    grid-template-columns: 30fr 34fr 36fr; grid-template-rows: auto auto 1fr auto; }
+
+  /* agenda */
+  #agenda { grid-column:1; grid-row:1 / 5; overflow:hidden; }
+  .day { margin-bottom:1.4vh; }
+  .day h2 { font-weight:300; font-size:3vh; border-bottom:1px solid var(--line);
+    padding-bottom:.4vh; margin-bottom:.6vh; display:flex; align-items:baseline; gap:.6vw; }
+  .day h2 small { font-size:1.6vh; color:var(--dim); }
+  .ev { display:flex; gap:.8vw; font-size:1.75vh; line-height:1.35; padding:.25vh 0 .25vh .6vw;
+    border-left:.35vw solid var(--c,#4caf50); margin-bottom:.35vh; }
+  .ev .t { color:var(--dim); min-width:5.2vw; white-space:nowrap; }
+  .ev .n { font-weight:500; overflow:hidden; text-overflow:ellipsis; display:-webkit-box;
+    -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .empty { color:#555; font-size:1.6vh; padding-left:.6vw; }
+
+  /* clock */
+  #clock { grid-column:2; grid-row:1; }
+  #time { font-size:13vh; font-weight:300; line-height:1; letter-spacing:-.2vw; }
+  #time sup { font-size:4vh; vertical-align:top; position:relative; top:1.4vh; margin-left:.3vw; color:#ccc; }
+  #time .ampm { font-size:3.5vh; margin-left:.4vw; color:var(--dim); }
+  #date { font-size:3.2vh; font-weight:300; margin-top:.8vh; }
+
+  /* countdown */
+  #countdown { grid-column:3; grid-row:1; }
+  #countdown h3 { font-weight:400; font-size:2vh; margin-bottom:.8vh; }
+  #countdown .box { background:#111; border:1px solid var(--line); text-align:center; padding:1.2vh 0; }
+  #countdown .num { font-size:6vh; font-weight:300; line-height:1; }
+  #countdown .unit { font-size:1.3vh; color:var(--dim); letter-spacing:.2em; }
+  #countdown .sub { font-size:1.4vh; color:var(--dim); margin-top:.6vh; }
+
+  /* weather */
+  #weather { grid-column:2; grid-row:2 / 4; display:flex; flex-direction:column; gap:1.4vh; }
+  .now { display:flex; align-items:center; gap:1.2vw; }
+  .now .temp { font-size:8vh; font-weight:300; line-height:1; }
+  .now .icon { font-size:6.5vh; }
+  .now .meta { font-size:1.6vh; color:var(--dim); line-height:1.6; }
+  .fc { display:flex; gap:1.6vw; }
+  .fc div { text-align:center; font-size:1.6vh; }
+  .fc .l { color:var(--dim); }
+  .fc .i { font-size:3.6vh; margin:.3vh 0; }
+  .fc .hl { color:#ddd; }
+  .fc .pop { color:#6fb3ff; font-size:1.3vh; }
+
+  /* alerts */
+  #alerts { grid-column:3; grid-row:2 / 4; display:flex; flex-direction:column; gap:1vh; overflow:hidden; }
+  .alert { background:var(--alert); padding:1vh 1vw; font-size:1.5vh; line-height:1.35; }
+  .alert b { font-size:1.8vh; display:block; }
+  .alert .x { color:#f3caca; font-size:1.25vh; }
+  .alert p { margin-top:.4vh; color:#f7dede; max-height:6.8vh; overflow:hidden; }
+
+  /* news */
+  #news { grid-column:2 / 4; grid-row:4; transition:opacity .8s; min-height:12vh; }
+  #news .src { font-size:1.3vh; color:var(--dim); text-transform:uppercase; letter-spacing:.12em; }
+  #news h4 { font-size:2.4vh; font-weight:500; margin:.3vh 0 .6vh; }
+  #news p { font-size:1.65vh; color:#cfcfcf; line-height:1.4; }
+
+  #status { position:fixed; right:.6vw; bottom:.4vh; font-size:1.1vh; color:#444; }
+  .fade { opacity:0; }
+</style>
+</head>
+<body>
+<div id="board">
+  <section id="agenda"></section>
+  <section id="clock"><div id="time"></div><div id="date"></div></section>
+  <section id="countdown"></section>
+  <section id="weather"></section>
+  <section id="alerts"></section>
+  <section id="news"></section>
+</div>
+<div id="status"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let DATA = null, newsIdx = 0;
+
+// WMO weather codes -> icon + words
+function wx(code, isDay = true) {
+  const m = {0:[isDay?"☀️":"🌙","Clear"],1:[isDay?"🌤️":"🌙","Mostly clear"],2:["⛅","Partly cloudy"],3:["☁️","Cloudy"],
+    45:["🌫️","Fog"],48:["🌫️","Fog"],51:["🌦️","Drizzle"],53:["🌦️","Drizzle"],55:["🌧️","Drizzle"],
+    56:["🌧️","Freezing drizzle"],57:["🌧️","Freezing drizzle"],61:["🌦️","Light rain"],63:["🌧️","Rain"],65:["🌧️","Heavy rain"],
+    66:["🌧️","Freezing rain"],67:["🌧️","Freezing rain"],71:["🌨️","Light snow"],73:["🌨️","Snow"],75:["❄️","Heavy snow"],
+    77:["🌨️","Snow grains"],80:["🌦️","Showers"],81:["🌧️","Showers"],82:["⛈️","Heavy showers"],85:["🌨️","Snow showers"],
+    86:["🌨️","Snow showers"],95:["⛈️","Thunderstorms"],96:["⛈️","T-storms + hail"],99:["⛈️","T-storms + hail"]};
+  return m[code] || ["🌡️",""];
+}
+
+function tick() {
+  const n = new Date(), fmt = DATA?.display?.clock_24h;
+  let h = n.getHours(), ampm = h >= 12 ? "PM" : "AM";
+  if (!fmt) h = h % 12 || 12;
+  const mm = String(n.getMinutes()).padStart(2,"0"), ss = String(n.getSeconds()).padStart(2,"0");
+  $("time").innerHTML = `${fmt ? String(h).padStart(2,"0") : h}:${mm}<sup>${ss}</sup>` +
+    (fmt ? "" : `<span class="ampm">${ampm}</span>`);
+  $("date").textContent = n.toLocaleDateString(undefined, {weekday:"long", month:"long", day:"numeric"});
+}
+
+function renderAgenda(agenda) {
+  $("agenda").innerHTML = agenda.map(d => `
+    <div class="day"><h2>${d.day} <small>${esc(d.label)}</small></h2>
+      ${d.events.length ? d.events.map(e => `
+        <div class="ev" style="--c:${esc(e.color)}"><span class="t">${esc(e.time)}</span><span class="n">${esc(e.title)}</span></div>`).join("")
+      : `<div class="empty">Nothing scheduled</div>`}
+    </div>`).join("");
+}
+
+function renderCountdown(list) {
+  const today = new Date(); today.setHours(0,0,0,0);
+  const next = (list || []).map(c => {
+      let d = new Date(c.date + "T00:00:00");
+      if (c.yearly) { d.setFullYear(today.getFullYear()); if (d < today) d.setFullYear(today.getFullYear() + 1); }
+      return {...c, d, days: Math.round((d - today) / 864e5)};
+    }).filter(c => c.days >= 0).sort((a, b) => a.days - b.days)[0];
+  $("countdown").innerHTML = next ? `<h3>${esc(next.name)} Countdown</h3>
+    <div class="box"><div class="num">${next.days === 0 ? "🎉" : next.days}</div><div class="unit">${next.days === 0 ? "TODAY" : next.days === 1 ? "DAY" : "DAYS"}</div></div>
+    <div class="sub">Days to ${esc(next.name)}</div>` : "";
+}
+
+function renderWeather(w) {
+  if (!w) { $("weather").innerHTML = ""; return; }
+  const [icon, words] = wx(w.code, w.isDay);
+  $("weather").innerHTML = `
+    <div class="now"><div class="temp">${w.temp}°</div><div class="icon">${icon}</div>
+      <div class="meta">${words}<br>Feels ${w.feels}° · ${w.humidity}% RH<br>Wind ${w.wind} mph</div></div>
+    <div class="fc">${w.days.map(d => `<div><div class="l">${d.label}</div><div class="i">${wx(d.code)[0]}</div>
+      <div class="hl">${d.hi}° / ${d.lo}°</div>${d.pop >= 20 ? `<div class="pop">💧${d.pop}%</div>` : ""}</div>`).join("")}</div>`;
+}
+
+function renderAlerts(alerts) {
+  $("alerts").innerHTML = (alerts || []).map(a => `
+    <div class="alert"><b>⚠️ ${esc(a.event)}</b>${a.expires ? `<span class="x">Until ${esc(a.expires)}</span>` : ""}
+      <p>${esc(a.description || a.headline)}</p></div>`).join("");
+}
+
+function rotateNews() {
+  const items = DATA?.news || [];
+  if (!items.length) { $("news").innerHTML = ""; return; }
+  const el = $("news"); el.classList.add("fade");
+  setTimeout(() => {
+    const it = items[newsIdx++ % items.length];
+    el.innerHTML = `<div class="src">${esc(it.source)}</div><h4>${esc(it.title)}</h4><p>${esc(it.summary)}</p>`;
+    el.classList.remove("fade");
+  }, 800);
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/data", {cache:"no-store"});
+    DATA = await r.json();
+    renderAgenda(DATA.agenda || []);
+    renderCountdown(DATA.countdowns);
+    renderWeather(DATA.weather);
+    renderAlerts(DATA.alerts);
+    if (!$("news").innerHTML) rotateNews();
+    const errs = Object.values(DATA.errors || {}).filter(Boolean);
+    $("status").textContent = errs.length ? "⚠ " + errs[0].slice(0, 90) : "";
+  } catch (e) { $("status").textContent = "⚠ server unreachable"; }
+}
+
+tick(); setInterval(tick, 1000);
+load(); setInterval(load, 60 * 1000);
+setInterval(rotateNews, 20 * 1000);
+// full reload nightly at 3 AM to keep Chromium's memory in check on the Pi
+setInterval(() => { const n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 0 && n.getSeconds() < 2) location.reload(); }, 1000);
+</script>
+</body>
+</html>

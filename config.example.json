@@ -1,0 +1,25 @@
+{
+  "timezone": "America/Chicago",
+  "port": 8080,
+  "agenda_days": 5,
+
+  "calendars": [
+    { "name": "Family",   "color": "#4caf50", "url": "PASTE_GOOGLE_SECRET_ICAL_ADDRESS_HERE" },
+    { "name": "School",   "color": "#ff9800", "url": "PASTE_ANOTHER_ICS_LINK_OR_DELETE_THIS_LINE" }
+  ],
+
+  "weather": { "lat": 29.4241, "lon": -98.4936, "units": "imperial", "forecast_days": 4 },
+  "max_alerts": 3,
+
+  "countdowns": [
+    { "name": "Christmas", "date": "2026-12-25", "yearly": true },
+    { "name": "Halloween", "date": "2026-10-31", "yearly": true },
+    { "name": "New Year",  "date": "2027-01-01", "yearly": true }
+  ],
+
+  "news_feeds": [
+    { "name": "Texas Tribune", "url": "https://www.texastribune.org/feeds/main/", "max": 8 }
+  ],
+
+  "display": { "clock_24h": false }
+}
