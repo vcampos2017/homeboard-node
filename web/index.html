@@ -104,14 +104,22 @@ function tick() {
   const mm = String(n.getMinutes()).padStart(2,"0"), ss = String(n.getSeconds()).padStart(2,"0");
   $("time").innerHTML = `${fmt ? String(h).padStart(2,"0") : h}:${mm}<sup>${ss}</sup>` +
     (fmt ? "" : `<span class="ampm">${ampm}</span>`);
-  $("date").textContent = n.toLocaleDateString(undefined, {weekday:"long", month:"long", day:"numeric"});
+  $("date").textContent = n.toLocaleDateString("en-US", {weekday:"long", month:"long", day:"numeric"});
+}
+
+// one color: solid bar; several calendars: bar split into stripes
+function bar(colors) {
+  if (!colors || colors.length < 2) return "";
+  const step = 100 / colors.length;
+  const stops = colors.map((c, i) => `${esc(c)} ${i * step}% ${(i + 1) * step}%`).join(",");
+  return `border-image:linear-gradient(to bottom,${stops}) 1;`;
 }
 
 function renderAgenda(agenda) {
   $("agenda").innerHTML = agenda.map(d => `
     <div class="day"><h2>${d.day} <small>${esc(d.label)}</small></h2>
       ${d.events.length ? d.events.map(e => `
-        <div class="ev" style="--c:${esc(e.color)}"><span class="t">${esc(e.time)}</span><span class="n">${esc(e.title)}</span></div>`).join("")
+        <div class="ev" style="--c:${esc(e.color)};${bar(e.colors)}"><span class="t">${esc(e.time)}</span><span class="n">${esc(e.title)}</span></div>`).join("")
       : `<div class="empty">Nothing scheduled</div>`}
     </div>`).join("");
 }
