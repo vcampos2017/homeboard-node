@@ -280,7 +280,16 @@ def build_agenda(cfg):
                 d += timedelta(days=1)
     agenda = []
     for d in sorted(buckets):
-        evs = sorted(buckets[d], key=lambda x: (not x["allDay"], x["sort"], x["title"]))
+        # the same event on several shared calendars shows once, with each calendar's color
+        merged = {}
+        for ev in buckets[d]:
+            k = (ev["title"].strip().lower(), ev["time"])
+            if k in merged:
+                if ev["color"] not in merged[k]["colors"]:
+                    merged[k]["colors"].append(ev["color"])
+            else:
+                merged[k] = dict(ev, colors=[ev["color"]])
+        evs = sorted(merged.values(), key=lambda x: (not x["allDay"], x["sort"], x["title"]))
         delta = (d - today).days
         label = "Today" if delta == 0 else "Tomorrow" if delta == 1 else d.strftime("%A")
         agenda.append({"date": d.isoformat(), "day": d.day, "label": label, "events": evs})
