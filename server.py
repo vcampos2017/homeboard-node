@@ -376,7 +376,8 @@ BOOKS = {}  # url -> {"passages": [(section, text)]}
 DEFAULT_READINGS = [  # used when config.json has no "readings" list; set "readings": [] to turn off
     {"title": "A Christmas Carol", "author": "Charles Dickens",
      "url": "https://www.gutenberg.org/cache/epub/46/pg46.txt",
-     "start": "12-01", "end": "12-25", "hours": "07:00-22:00"},
+     "start": "12-01", "end": "12-25", "hours": "07:00-22:00",
+     "begin": "2026-12-06"},  # first year only: start from page one on Dec 6
 ]
 CACHE_DIR = os.path.join(BASE, "cache")
 HEADING = re.compile(r"^(STAVE|CHAPTER|BOOK|PART)\b[ .IVXLCDM0-9A-Z,\-—:']*$")
@@ -477,6 +478,12 @@ def current_reading(cfg):
         y0 = now.year if (now.month, now.day) >= (sm, sd) else now.year - 1
         first = date(y0, sm, sd)
         last = date(y0 if (em, ed) >= (sm, sd) else y0 + 1, em, ed)
+        if book.get("begin"):  # one-time later start (e.g. setting this up mid-month)
+            b0 = date.fromisoformat(book["begin"])
+            if first <= b0 <= last:
+                if now.date() < b0:
+                    continue  # not started yet this year
+                first = b0
         h0, h1 = (int(x.split(":")[0]) * 60 + int(x.split(":")[1]) for x in book.get("hours", "07:00-22:00").split("-"))
         per_day = max(h1 - h0, 1)
         days = (last - first).days + 1
