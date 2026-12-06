@@ -22,7 +22,8 @@
     border-left:.35vw solid var(--c,#4caf50); margin-bottom:.35vh; }
   .ev .t { color:var(--dim); min-width:5.2vw; white-space:nowrap; }
   .ev .n { font-weight:500; overflow:hidden; text-overflow:ellipsis; display:-webkit-box;
-    -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+    -webkit-line-clamp:3; -webkit-box-orient:vertical; }
+  .ev .cals { display:block; font-weight:400; font-size:1.35vh; color:var(--dim); }
   .empty { color:#555; font-size:1.6vh; padding-left:.6vw; }
 
   /* clock */
@@ -139,7 +140,7 @@ function renderAgenda(agenda) {
   $("agenda").innerHTML = agenda.map(d => `
     <div class="day"><h2>${d.day} <small>${esc(d.label)}</small></h2>
       ${d.events.length ? d.events.map(e => `
-        <div class="ev" style="--c:${esc(e.color)};${bar(e.colors)}"><span class="t">${esc(e.time)}</span><span class="n">${esc(e.title)}</span></div>`).join("")
+        <div class="ev" style="--c:${esc(e.color)};${bar(e.colors)}"><span class="t">${esc(e.time)}</span><span class="n">${esc(e.title)}${(e.calendars || []).length ? `<small class="cals">${e.calendars.map(esc).join(" · ")}</small>` : ""}</span></div>`).join("")
       : `<div class="empty">Nothing scheduled</div>`}
     </div>`).join("");
 }
