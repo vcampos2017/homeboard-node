@@ -6,7 +6,7 @@ USER_NAME="$(whoami)"
 
 echo "==> Installing packages"
 sudo apt-get update -qq
-sudo apt-get install -y python3 python3-dateutil fonts-noto-color-emoji curl unclutter
+sudo apt-get install -y python3 python3-dateutil fonts-noto-color-emoji fonts-ipafont-gothic curl unclutter
 command -v chromium-browser >/dev/null || command -v chromium >/dev/null || sudo apt-get install -y chromium-browser || sudo apt-get install -y chromium
 
 [ -f "$DIR/config.json" ] || { cp "$DIR/config.example.json" "$DIR/config.json"; echo "==> Created config.json (edit it to add your calendars)"; }

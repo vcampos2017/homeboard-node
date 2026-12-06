@@ -43,6 +43,11 @@ Only `config.example.json` (no secrets) lives in this repo.
 - Changes are picked up automatically within ~10 minutes; to apply now:
   `sudo systemctl restart homeboard`, then the page refreshes itself within a minute.
 
+## Digital rain screensaver
+Runs for `duration_seconds` every `every_minutes`, and all night between `night_start` and
+`night_end` (set those to `""` to skip the overnight run, or `"enabled": false` to turn it off).
+Preview it anytime at `http://homeboard-node.local:8080/#rain`.
+
 ## Troubleshooting
 - Server log: `journalctl -u homeboard -f`
 - Errors fetching a calendar/feed show as tiny grey text in the bottom-right corner.
