@@ -43,6 +43,11 @@ Only `config.example.json` (no secrets) lives in this repo.
 - Changes are picked up automatically within ~10 minutes; to apply now:
   `sudo systemctl restart homeboard`, then the page refreshes itself within a minute.
 
+## Professor Hoot
+An original pixel-art owl host in the corner. His speech bubble rotates every 15 seconds:
+a greeting, your next event, a weather tip, the countdown and any weather alert.
+Rename him or hide him with `"host": { "enabled": true, "name": "Professor Hoot" }` in config.json.
+
 ## Digital rain screensaver
 Runs for `duration_seconds` every `every_minutes`, and all night between `night_start` and
 `night_end` (set those to `""` to skip the overnight run, or `"enabled": false` to turn it off).

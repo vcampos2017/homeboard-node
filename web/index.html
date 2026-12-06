@@ -54,11 +54,23 @@
   .fc .pop { color:#6fb3ff; font-size:1.3vh; }
 
   /* alerts */
-  #alerts { grid-column:3; grid-row:2 / 4; display:flex; flex-direction:column; gap:1vh; overflow:hidden; }
+  #alerts { grid-column:3; grid-row:2; display:flex; flex-direction:column; gap:1vh; overflow:hidden; }
   .alert { background:var(--alert); padding:1vh 1vw; font-size:1.5vh; line-height:1.35; }
   .alert b { font-size:1.8vh; display:block; }
   .alert .x { color:#f3caca; font-size:1.25vh; }
   .alert p { margin-top:.4vh; color:#f7dede; max-height:6.8vh; overflow:hidden; }
+
+  /* host character */
+  #host { grid-column:3; grid-row:3; display:flex; align-items:flex-end; justify-content:flex-end;
+    gap:1vw; min-height:0; }
+  #host canvas { width:20vh; height:24.2vh; image-rendering:pixelated; flex:none; }
+  #host .bubble { position:relative; background:#f4ecd8; color:#1a1022; border:.35vh solid #1a1022;
+    box-shadow:0 0 0 .35vh #f2c94c; padding:1vh 1vw; font:600 1.75vh/1.35 "Courier New",monospace;
+    max-width:22vw; margin-bottom:11vh; transition:opacity .6s; }
+  #host .bubble b { display:block; font-size:1.3vh; color:#7b3fa0; letter-spacing:.1em; text-transform:uppercase; }
+  #host .bubble::after { content:""; position:absolute; right:-1.6vh; bottom:1.5vh; border:.8vh solid transparent;
+    border-left-color:#1a1022; }
+  #host.hidden { display:none; }
 
   /* news */
   #news { grid-column:2 / 4; grid-row:4; transition:opacity .8s; min-height:12vh; }
@@ -80,6 +92,7 @@
   <section id="countdown"></section>
   <section id="weather"></section>
   <section id="alerts"></section>
+  <section id="host"><div class="bubble"><b></b><span></span></div><canvas width="24" height="29"></canvas></section>
   <section id="news"></section>
 </div>
 <div id="status"></div>
@@ -186,6 +199,104 @@ load(); setInterval(load, 60 * 1000);
 setInterval(rotateNews, 20 * 1000);
 // full reload nightly at 3 AM to keep Chromium's memory in check on the Pi
 setInterval(() => { const n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 0 && n.getSeconds() < 2) location.reload(); }, 1000);
+
+// ---------------------------------------------------------------- Professor Hoot (original pixel host)
+const Host = (() => {
+  const SPRITE = [
+    "........KKKKKKKK........",
+    "........KHHHHHHK........",
+    "........KHHHHHHK........",
+    "........KHHHHHHK........",
+    "........KhhhhhhK........",
+    ".....KKKKHHHHHHKKKK.....",
+    "....KKKKKKKKKKKKKKKK....",
+    "...KBK.KBBBBBBBBK.KBK...",
+    "...KBBKBBBBBBBBBBKBBK...",
+    "...KBBBBBBBBBBBBBBBBK...",
+    "..KBFFFFFBBBBBBFFFFFBK..",
+    "..KFFEEEFFBBBBFFGGGGFK..",
+    "..KFFEPEFFBBBBFFGEPGFK..",
+    "..KFFEEEFFBOOBFFGEEGFK..",
+    "..KBFFFFFBBOOBBFGGGGBK..",
+    "...KBBBBBBBOBBBBBBGBK...",
+    "...KCCbbbbbbbbbbbbGCK...",
+    "..KCCCbbbbbbbbbbbbGCCK..",
+    "..KCcCbbBbbBbbBbbbCcCK..",
+    "..KCcCGbbbbbbbbbbGCcCK..",
+    "..KCcCbbBbbBbbBbbbCcCK..",
+    "..KCcCGbbbbbbbbbbGCcCK..",
+    "..KCCCbbbbbbbbbbbbCCCK..",
+    "...KCCCbbbbbbbbbbCCCK...",
+    "....KKKKKKKKKKKKKKKK....",
+    "......KOOK....KOOK......",
+    "KKKKKKKKKKKKKKKKKKKKKKKK",
+    "KTTtTTTTtTTTTTTtTTTTtTTK",
+    "KKKKKKKKKKKKKKKKKKKKKKKK"
+  ];
+  const PAL = { K:"#1a1022", H:"#2e2440", h:"#7b3fa0", B:"#6b4a3a", F:"#e8d8b0", E:"#ffb000", P:"#111111",
+                O:"#e07a1f", G:"#f2c94c", C:"#4b2a6b", c:"#6d43a0", b:"#9c7356", T:"#5a3a24", t:"#3f2818" };
+  const cv = document.querySelector("#host canvas"), ctx = cv.getContext("2d");
+  let lines = [], idx = 0;
+
+  function draw(blink, look) {
+    ctx.clearRect(0, 0, 24, 29);
+    SPRITE.forEach((row, y) => [...row].forEach((ch, x) => {
+      if (ch === ".") return;
+      let col = ch;
+      if (blink && y >= 11 && y <= 13 && (ch === "E" || ch === "P")) col = y === 12 ? "K" : "F";
+      if (look && ch === "P") { ctx.fillStyle = PAL.E; ctx.fillRect(x, y, 1, 1); ctx.fillStyle = PAL.P; ctx.fillRect(x + look, y, 1, 1); return; }
+      ctx.fillStyle = PAL[col]; ctx.fillRect(x, y, 1, 1);
+    }));
+  }
+
+  function build() {
+    const out = [], hour = new Date().getHours();
+    out.push(hour < 12 ? "Good morning! Hoot hoot." : hour < 18 ? "Good afternoon. Knowledge awaits." : "Good evening, night owls.");
+    const today = DATA?.agenda?.[0], nowTs = Date.now() / 1000;
+    const next = today?.events.find(e => !e.allDay && e.sort > nowTs);
+    if (next) out.push(`Next up: ${next.title} at ${next.time}.`);
+    else if (DATA?.agenda?.[1]?.events?.length) out.push(`Tomorrow: ${DATA.agenda[1].events[0].title}.`);
+    const w = DATA?.weather;
+    if (w) {
+      const tm = w.days?.[1];
+      if (tm && tm.pop >= 40) out.push(`Bring an umbrella tomorrow: ${tm.pop}% chance of rain.`);
+      else if (w.temp >= 95) out.push(`It's ${w.temp}° out there. Stay hydrated!`);
+      else if (w.temp <= 40) out.push(`Brr, ${w.temp}°. Grab a jacket.`);
+      else out.push(`It's ${w.temp}° and ${wx(w.code, w.isDay)[1].toLowerCase()}.`);
+    }
+    const cd = $("countdown").querySelector(".num");
+    if (cd && $("countdown").querySelector("h3")) {
+      const name = $("countdown").querySelector("h3").textContent.replace(" Countdown", "");
+      out.push(cd.textContent === "🎉" ? `Happy ${name}!` : `Only ${cd.textContent} days until ${name}.`);
+    }
+    if (DATA?.alerts?.length) out.push(`Heads up: ${DATA.alerts[0].event}.`);
+    return out;
+  }
+
+  function speak() {
+    const cfg = Object.assign({enabled: true, name: "Professor Hoot"}, DATA?.host || {});
+    $("host").classList.toggle("hidden", !cfg.enabled);
+    if (!cfg.enabled) return;
+    lines = build();
+    const b = $("host").querySelector(".bubble");
+    b.style.opacity = 0;
+    setTimeout(() => {
+      b.querySelector("b").textContent = cfg.name;
+      b.querySelector("span").textContent = lines[idx++ % lines.length] || "";
+      b.style.opacity = 1;
+    }, 600);
+  }
+
+  draw(false, 0);
+  setInterval(() => {                       // blink now and then, glance left/right sometimes
+    const r = Math.random();
+    if (r < 0.5) { draw(true, 0); setTimeout(() => draw(false, 0), 180); }
+    else if (r < 0.7) { const d = Math.random() < .5 ? -1 : 1; draw(false, d); setTimeout(() => draw(false, 0), 1500); }
+  }, 3500);
+  setTimeout(speak, 1500);
+  setInterval(speak, 15000);
+  return { speak };
+})();
 
 // ---------------------------------------------------------------- digital rain screensaver
 const Rain = (() => {

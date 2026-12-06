@@ -23,6 +23,8 @@
 
   "display": { "clock_24h": false },
 
+  "host": { "enabled": true, "name": "Professor Hoot" },
+
   "screensaver": {
     "enabled": true,
     "every_minutes": 30,
