@@ -370,6 +370,127 @@ def get_news(cfg):
     return items
 
 
+# ---------------------------------------------------------------- reading (public-domain books)
+
+BOOKS = {}  # url -> {"passages": [(section, text)]}
+DEFAULT_READINGS = [  # used when config.json has no "readings" list; set "readings": [] to turn off
+    {"title": "A Christmas Carol", "author": "Charles Dickens",
+     "url": "https://www.gutenberg.org/cache/epub/46/pg46.txt",
+     "start": "12-01", "end": "12-25", "hours": "07:00-22:00"},
+]
+CACHE_DIR = os.path.join(BASE, "cache")
+HEADING = re.compile(r"^(STAVE|CHAPTER|BOOK|PART)\b[ .IVXLCDM0-9A-Z,\-—:']*$")
+
+
+def gutenberg_body(text):
+    s = re.search(r"\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG.*?\*\*\*", text, re.I | re.S)
+    e = re.search(r"\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG", text, re.I)
+    return text[s.end() if s else 0: e.start() if e else len(text)]
+
+
+def split_passages(text, target=230, hard=330):
+    body = gutenberg_body(text).replace("\r\n", "\n")
+    lines = body.split("\n")
+    heads = [i for i, l in enumerate(lines) if HEADING.match(l.strip())]
+    start = 0
+    if heads:  # skip the table of contents: start at the LAST copy of the first heading
+        key = lambda i: " ".join(lines[i].split()[:2]).rstrip(".").upper()
+        start = max(i for i in heads if key(i) == key(heads[0]))
+    section, passages, para = "", [], []
+
+    def flush_para():
+        txt = re.sub(r"\s+", " ", " ".join(para)).strip().replace("_", "")
+        para.clear()
+        if not txt:
+            return
+        buf = ""
+        for sent in re.split(r"(?<=[.!?;])\s+(?=[\"'‘“A-Z])", txt):
+            while len(sent) > hard:  # very long sentence: cut at a word boundary
+                cut = sent.rfind(" ", 0, hard)
+                cut = cut if cut > 0 else hard
+                if buf:
+                    passages.append((section, buf)); buf = ""
+                passages.append((section, sent[:cut].strip() + " …")); sent = sent[cut:].strip()
+            if buf and len(buf) + len(sent) + 1 > target:
+                passages.append((section, buf)); buf = ""
+            buf = (buf + " " + sent).strip()
+        if buf:
+            passages.append((section, buf))
+
+    pending_title = False
+    for l in lines[start:]:
+        t = l.strip()
+        if HEADING.match(t):
+            flush_para(); section = t.rstrip(".").title(); pending_title = True
+            continue
+        if pending_title and t:
+            if t.isupper() and len(t) < 60:  # "MARLEY'S GHOST." subtitle under the heading
+                section += ": " + t.rstrip(".").title()
+                pending_title = False
+                continue
+            pending_title = False
+        if not t:
+            flush_para()
+        else:
+            para.append(t)
+    flush_para()
+    return passages
+
+
+def load_book(book, allow_fetch=True):
+    url = book["url"]
+    if url in BOOKS:
+        return BOOKS[url]
+    if not allow_fetch:
+        raise ValueError("book still downloading")
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    path = os.path.join(CACHE_DIR, re.sub(r"[^A-Za-z0-9]+", "_", url)[-80:] + ".txt")
+    if not os.path.exists(path):
+        data = fetch(url, timeout=60)
+        with open(path, "wb") as f:
+            f.write(data)
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        passages = split_passages(f.read())
+    if not passages:
+        raise ValueError("no text found")
+    BOOKS[url] = {"passages": passages}
+    log.info("loaded %r: %d passages", book.get("title"), len(passages))
+    return BOOKS[url]
+
+
+def _in_period(today, start, end):
+    s, e = (tuple(map(int, x.split("-"))) for x in (start, end))
+    t = (today.month, today.day)
+    return s <= t <= e if s <= e else (t >= s or t <= e)
+
+
+def current_reading(cfg):
+    """Pick the active book and the passage for right now, paced to finish on the end date."""
+    tz = ZoneInfo(cfg.get("timezone", "America/Chicago"))
+    now = datetime.now(tz)
+    for book in cfg.get("readings", DEFAULT_READINGS):
+        if not _in_period(now.date(), book.get("start", "01-01"), book.get("end", "12-31")):
+            continue
+        b = load_book(book, allow_fetch=False)
+        sm, sd = map(int, book.get("start", "01-01").split("-"))
+        em, ed = map(int, book.get("end", "12-31").split("-"))
+        y0 = now.year if (now.month, now.day) >= (sm, sd) else now.year - 1
+        first = date(y0, sm, sd)
+        last = date(y0 if (em, ed) >= (sm, sd) else y0 + 1, em, ed)
+        h0, h1 = (int(x.split(":")[0]) * 60 + int(x.split(":")[1]) for x in book.get("hours", "07:00-22:00").split("-"))
+        per_day = max(h1 - h0, 1)
+        days = (last - first).days + 1
+        mins_today = min(max(now.hour * 60 + now.minute - h0, 0), per_day)
+        done = (now.date() - first).days * per_day + mins_today
+        frac = min(done / (days * per_day), 1.0)
+        n = len(b["passages"])
+        i = min(int(frac * n), n - 1)
+        section, text = b["passages"][i]
+        return {"title": book.get("title", ""), "author": book.get("author", ""), "section": section,
+                "text": text, "progress": round(frac * 100, 1), "index": i, "total": n}
+    return None
+
+
 # ---------------------------------------------------------------- refresh loop
 
 STATE = {"agenda": [], "weather": None, "alerts": [], "news": [], "errors": {}, "updated": None}
@@ -379,6 +500,7 @@ JOBS = {  # name: (function, refresh seconds)
     "weather": (get_weather, 900),
     "alerts": (get_alerts, 300),
     "news": (get_news, 1800),
+    "books": (lambda c: [load_book(b) for b in c.get("readings", DEFAULT_READINGS)], 3600),
 }
 
 
@@ -399,7 +521,9 @@ def refresher():
             try:
                 result = fn(cfg)
                 with LOCK:
-                    if name == "agenda":
+                    if name == "books":
+                        pass
+                    elif name == "agenda":
                         STATE["agenda"], cal_errs = result
                         STATE["errors"]["calendar"] = "; ".join(cal_errs) or None
                     else:
@@ -428,10 +552,17 @@ class Handler(SimpleHTTPRequestHandler):
                 cfg = load_config()
             except Exception:
                 cfg = {}
+            try:
+                reading = current_reading(cfg)
+                read_err = None
+            except Exception as ex:  # e.g. book not downloaded yet / offline
+                reading, read_err = None, f"Reading: {ex}"
             with LOCK:
-                payload = dict(STATE, countdowns=cfg.get("countdowns", []),
+                payload = dict(STATE, reading=reading, countdowns=cfg.get("countdowns", []),
                                display=cfg.get("display", {}), timezone=cfg.get("timezone"),
-                               screensaver=cfg.get("screensaver", {}))
+                               screensaver=cfg.get("screensaver", {}), host=cfg.get("host", {}))
+                if read_err:
+                    payload["errors"] = dict(payload["errors"], reading=read_err)
                 body = json.dumps(payload).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

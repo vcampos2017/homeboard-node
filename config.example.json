@@ -23,6 +23,14 @@
 
   "display": { "clock_24h": false },
 
+  "host": { "enabled": true, "name": "Professor Hoot" },
+
+  "readings": [
+    { "title": "A Christmas Carol", "author": "Charles Dickens",
+      "url": "https://www.gutenberg.org/cache/epub/46/pg46.txt",
+      "start": "12-01", "end": "12-25", "hours": "07:00-22:00" }
+  ],
+
   "screensaver": {
     "enabled": true,
     "every_minutes": 30,
