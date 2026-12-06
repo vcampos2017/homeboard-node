@@ -66,10 +66,11 @@
   #host canvas { width:20vh; height:24.2vh; image-rendering:pixelated; flex:none; }
   #host .bubble { position:relative; background:#f4ecd8; color:#1a1022; border:.35vh solid #1a1022;
     box-shadow:0 0 0 .35vh #f2c94c; padding:1vh 1vw; font:600 1.75vh/1.35 "Courier New",monospace;
-    max-width:22vw; margin-bottom:11vh; transition:opacity .6s; }
+    max-width:24vw; margin-bottom:11vh; transition:opacity .6s; }
   #host .bubble b { display:block; font-size:1.3vh; color:#7b3fa0; letter-spacing:.1em; text-transform:uppercase; }
   #host .bubble::after { content:""; position:absolute; right:-1.6vh; bottom:1.5vh; border:.8vh solid transparent;
     border-left-color:#1a1022; }
+  #host .bubble.book span { font:italic 500 1.6vh/1.45 Georgia,"Times New Roman",serif; display:block; }
   #host.hidden { display:none; }
 
   /* news */
@@ -234,9 +235,17 @@ const Host = (() => {
     "KKKKKKKKKKKKKKKKKKKKKKKK"
   ];
   const PAL = { K:"#1a1022", H:"#2e2440", h:"#7b3fa0", B:"#6b4a3a", F:"#e8d8b0", E:"#ffb000", P:"#111111",
-                O:"#e07a1f", G:"#f2c94c", C:"#4b2a6b", c:"#6d43a0", b:"#9c7356", T:"#5a3a24", t:"#3f2818" };
+                O:"#e07a1f", G:"#f2c94c", R:"#a3242f", C:"#4b2a6b", c:"#6d43a0", b:"#9c7356", T:"#5a3a24", t:"#3f2818" };
   const cv = document.querySelector("#host canvas"), ctx = cv.getContext("2d");
-  let lines = [], idx = 0;
+  let lines = [], idx = 0, turn = 0;
+
+  const BOOK = [            // little red book held across his wings while reading
+    "KKKKKKKKKK",
+    "KRRRRKWWWK",
+    "KRGGRKWkWK",
+    "KRRRRKWWWK",
+    "KKKKKKKKKK"];
+  let reading = false;
 
   function draw(blink, look) {
     ctx.clearRect(0, 0, 24, 29);
@@ -246,6 +255,10 @@ const Host = (() => {
       if (blink && y >= 11 && y <= 13 && (ch === "E" || ch === "P")) col = y === 12 ? "K" : "F";
       if (look && ch === "P") { ctx.fillStyle = PAL.E; ctx.fillRect(x, y, 1, 1); ctx.fillStyle = PAL.P; ctx.fillRect(x + look, y, 1, 1); return; }
       ctx.fillStyle = PAL[col]; ctx.fillRect(x, y, 1, 1);
+    }));
+    if (reading) BOOK.forEach((row, y) => [...row].forEach((ch, x) => {
+      ctx.fillStyle = {K:"#1a1022", R:"#a3242f", G:"#f2c94c", W:"#f4ecd8", k:"#8a7f6a"}[ch];
+      ctx.fillRect(7 + x, 18 + y, 1, 1);
     }));
   }
 
@@ -277,12 +290,24 @@ const Host = (() => {
     const cfg = Object.assign({enabled: true, name: "Professor Hoot"}, DATA?.host || {});
     $("host").classList.toggle("hidden", !cfg.enabled);
     if (!cfg.enabled) return;
-    lines = build();
+    const r = DATA?.reading;
+    reading = !!r; draw(false, 0);
+    // while a book is on, every other turn is the current passage (shown for two turns)
+    let label = cfg.name, text;
+    turn++;
+    if (r && turn % 3 !== 0) {
+      label = `📖 ${r.title}${r.section ? " · " + r.section : ""}`;
+      text = r.text;
+    } else {
+      lines = build();
+      text = lines[idx++ % lines.length] || "";
+    }
     const b = $("host").querySelector(".bubble");
     b.style.opacity = 0;
     setTimeout(() => {
-      b.querySelector("b").textContent = cfg.name;
-      b.querySelector("span").textContent = lines[idx++ % lines.length] || "";
+      b.querySelector("b").textContent = label;
+      b.querySelector("span").textContent = text;
+      b.classList.toggle("book", label !== cfg.name);
       b.style.opacity = 1;
     }, 600);
   }

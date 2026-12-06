@@ -48,6 +48,23 @@ An original pixel-art owl host in the corner. His speech bubble rotates every 15
 a greeting, your next event, a weather tip, the countdown and any weather alert.
 Rename him or hide him with `"host": { "enabled": true, "name": "Professor Hoot" }` in config.json.
 
+## Story time with Professor Hoot
+Every December 1–25 he reads *A Christmas Carol* (public domain, from Project Gutenberg) a
+passage at a time between 7 AM and 10 PM, paced to finish on Christmas Day. The Pi downloads
+the book once into `cache/`. Add any Gutenberg plain-text book for other months:
+
+```json
+"readings": [
+  { "title": "A Christmas Carol", "author": "Charles Dickens",
+    "url": "https://www.gutenberg.org/cache/epub/46/pg46.txt",
+    "start": "12-01", "end": "12-25", "hours": "07:00-22:00" },
+  { "title": "The Legend of Sleepy Hollow", "author": "Washington Irving",
+    "url": "https://www.gutenberg.org/cache/epub/41/pg41.txt",
+    "start": "10-01", "end": "10-31" }
+]
+```
+Set `"readings": []` to turn story time off.
+
 ## Digital rain screensaver
 Runs for `duration_seconds` every `every_minutes`, and all night between `night_start` and
 `night_end` (set those to `""` to skip the overnight run, or `"enabled": false` to turn it off).
