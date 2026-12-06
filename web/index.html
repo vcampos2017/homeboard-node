@@ -71,6 +71,8 @@
   #host .bubble::after { content:""; position:absolute; right:-1.6vh; bottom:1.5vh; border:.8vh solid transparent;
     border-left-color:#1a1022; }
   #host .bubble.book span { font:italic 500 1.6vh/1.45 Georgia,"Times New Roman",serif; display:block; }
+  #host .bubble i { display:block; margin-top:.5vh; font:italic 400 1.35vh/1.3 Georgia,serif; color:#6b4a3a; }
+  #host .bubble i:empty { display:none; }
   #host.hidden { display:none; }
 
   /* news */
@@ -93,7 +95,7 @@
   <section id="countdown"></section>
   <section id="weather"></section>
   <section id="alerts"></section>
-  <section id="host"><div class="bubble"><b></b><span></span></div><canvas width="24" height="29"></canvas></section>
+  <section id="host"><div class="bubble"><b></b><span></span><i></i></div><canvas width="24" height="29"></canvas></section>
   <section id="news"></section>
 </div>
 <div id="status"></div>
@@ -237,7 +239,13 @@ const Host = (() => {
   const PAL = { K:"#1a1022", H:"#2e2440", h:"#7b3fa0", B:"#6b4a3a", F:"#e8d8b0", E:"#ffb000", P:"#111111",
                 O:"#e07a1f", G:"#f2c94c", R:"#a3242f", C:"#4b2a6b", c:"#6d43a0", b:"#9c7356", T:"#5a3a24", t:"#3f2818" };
   const cv = document.querySelector("#host canvas"), ctx = cv.getContext("2d");
-  let lines = [], idx = 0, turn = 0;
+  let lines = [], idx = 0, turn = 0, sayings = [], deck = [];
+  fetch("/sayings.json").then(r => r.json()).then(j => { sayings = j; }).catch(() => {});
+  function nextSaying() {                   // shuffled deck: no repeats until all 90 are used
+    if (!sayings.length) return null;
+    if (!deck.length) deck = sayings.map((_, i) => i).sort(() => Math.random() - 0.5);
+    return sayings[deck.pop()];
+  }
 
   const BOOK = [            // little red book held across his wings while reading
     "KKKKKKKKKK",
@@ -285,6 +293,10 @@ const Host = (() => {
     if (DATA?.alerts?.length) out.push(`Heads up: ${DATA.alerts[0].event}.`);
     return out;
   }
+  function wise() {
+    const sy = nextSaying();
+    return sy && {text: `“${sy.text}”`, by: `— ${sy.by}${sy.source ? ", " + sy.source : ""}`};
+  }
 
   function speak() {
     const cfg = Object.assign({enabled: true, name: "Professor Hoot"}, DATA?.host || {});
@@ -293,11 +305,13 @@ const Host = (() => {
     const r = DATA?.reading;
     reading = !!r; draw(false, 0);
     // while a book is on, every other turn is the current passage (shown for two turns)
-    let label = cfg.name, text;
+    let label = cfg.name, text, by = null;
     turn++;
     if (r && turn % 3 !== 0) {
       label = `📖 ${r.title}${r.section ? " · " + r.section : ""}`;
       text = r.text;
+    } else if (cfg.sayings !== false && turn % (r ? 2 : 4) === 0 && (by = wise())) {
+      text = by.text; by = by.by;           // every other regular turn: words of wisdom
     } else {
       lines = build();
       text = lines[idx++ % lines.length] || "";
@@ -307,6 +321,7 @@ const Host = (() => {
     setTimeout(() => {
       b.querySelector("b").textContent = label;
       b.querySelector("span").textContent = text;
+      b.querySelector("i").textContent = typeof by === "string" ? by : "";
       b.classList.toggle("book", label !== cfg.name);
       b.style.opacity = 1;
     }, 600);
