@@ -287,8 +287,10 @@ def build_agenda(cfg):
             if k in merged:
                 if ev["color"] not in merged[k]["colors"]:
                     merged[k]["colors"].append(ev["color"])
+                if ev["calendar"] and ev["calendar"] not in merged[k]["calendars"]:
+                    merged[k]["calendars"].append(ev["calendar"])
             else:
-                merged[k] = dict(ev, colors=[ev["color"]])
+                merged[k] = dict(ev, colors=[ev["color"]], calendars=[ev["calendar"]] if ev["calendar"] else [])
         evs = sorted(merged.values(), key=lambda x: (not x["allDay"], x["sort"], x["title"]))
         delta = (d - today).days
         label = "Today" if delta == 0 else "Tomorrow" if delta == 1 else d.strftime("%A")
