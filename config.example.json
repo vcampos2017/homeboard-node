@@ -21,5 +21,14 @@
     { "name": "Texas Tribune", "url": "https://www.texastribune.org/feeds/main/", "max": 8 }
   ],
 
-  "display": { "clock_24h": false }
+  "display": { "clock_24h": false },
+
+  "screensaver": {
+    "enabled": true,
+    "every_minutes": 30,
+    "duration_seconds": 60,
+    "night_start": "23:00",
+    "night_end": "06:00",
+    "color": "#00ff41"
+  }
 }

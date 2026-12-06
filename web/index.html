@@ -68,6 +68,9 @@
 
   #status { position:fixed; right:.6vw; bottom:.4vh; font-size:1.1vh; color:#444; }
   .fade { opacity:0; }
+  #rain { position:fixed; inset:0; z-index:10; background:#000; opacity:0; pointer-events:none;
+    transition:opacity 2s; }
+  #rain.on { opacity:1; }
 </style>
 </head>
 <body>
@@ -80,6 +83,7 @@
   <section id="news"></section>
 </div>
 <div id="status"></div>
+<canvas id="rain"></canvas>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -182,6 +186,70 @@ load(); setInterval(load, 60 * 1000);
 setInterval(rotateNews, 20 * 1000);
 // full reload nightly at 3 AM to keep Chromium's memory in check on the Pi
 setInterval(() => { const n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 0 && n.getSeconds() < 2) location.reload(); }, 1000);
+
+// ---------------------------------------------------------------- digital rain screensaver
+const Rain = (() => {
+  const cv = $("rain"), ctx = cv.getContext("2d");
+  const glyphs = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789Z:.=*+-<>¦";
+  let drops = [], size = 22, timer = null, running = false, color = "#00ff41";
+  function setup() {
+    cv.width = innerWidth; cv.height = innerHeight;
+    size = Math.max(16, Math.round(innerHeight / 48));
+    drops = Array.from({length: Math.ceil(cv.width / size)}, () => Math.random() * -50);
+    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cv.width, cv.height);
+  }
+  function frame() {
+    ctx.fillStyle = "rgba(0,0,0,0.08)";            // fading trails
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.font = `${size}px monospace`;
+    for (let i = 0; i < drops.length; i++) {
+      const y = drops[i] * size;
+      if (y > 0) {
+        ctx.fillStyle = "#d8ffe0";                  // bright leading glyph
+        ctx.fillText(glyphs[(Math.random() * glyphs.length) | 0], i * size, y);
+        ctx.fillStyle = color;                      // re-draw the one above in green
+        ctx.fillText(glyphs[(Math.random() * glyphs.length) | 0], i * size, y - size);
+      }
+      drops[i] = y > cv.height && Math.random() > 0.975 ? 0 : drops[i] + 1;
+    }
+  }
+  return {
+    start(c) {
+      if (running) return;
+      color = c || color; running = true; setup();
+      timer = setInterval(frame, 50);               // ~20 fps keeps the Pi 3 comfortable
+      requestAnimationFrame(() => cv.classList.add("on"));
+    },
+    stop() {
+      if (!running) return;
+      running = false; cv.classList.remove("on");
+      setTimeout(() => { if (!running) clearInterval(timer); }, 2000);
+    },
+    get running() { return running; },
+  };
+})();
+
+const toMin = t => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
+function screensaverTick() {
+  if (location.hash === "#rain") return Rain.start(DATA?.screensaver?.color);
+  const c = Object.assign({enabled: true, every_minutes: 30, duration_seconds: 60,
+                           night_start: "23:00", night_end: "06:00", color: "#00ff41"}, DATA?.screensaver || {});
+  if (!c.enabled) return Rain.stop();
+  const n = new Date(), now = n.getHours() * 60 + n.getMinutes();
+  let on = false;
+  if (c.night_start && c.night_end) {
+    const a = toMin(c.night_start), b = toMin(c.night_end);
+    on = a <= b ? (now >= a && now < b) : (now >= a || now < b);   // window can cross midnight
+  }
+  if (!on && c.every_minutes > 0) {
+    const secs = (now % c.every_minutes) * 60 + n.getSeconds();
+    on = now % c.every_minutes < Math.ceil(c.duration_seconds / 60) && secs < c.duration_seconds;
+  }
+  on ? Rain.start(c.color) : Rain.stop();
+}
+setInterval(screensaverTick, 1000);
+addEventListener("resize", () => { if (Rain.running) { Rain.stop(); setTimeout(screensaverTick, 2100); } });
+// preview anytime: open http://homeboard-node.local:8080/#rain (remove #rain to go back)
 </script>
 </body>
 </html>

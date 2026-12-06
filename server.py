@@ -430,7 +430,8 @@ class Handler(SimpleHTTPRequestHandler):
                 cfg = {}
             with LOCK:
                 payload = dict(STATE, countdowns=cfg.get("countdowns", []),
-                               display=cfg.get("display", {}), timezone=cfg.get("timezone"))
+                               display=cfg.get("display", {}), timezone=cfg.get("timezone"),
+                               screensaver=cfg.get("screensaver", {}))
                 body = json.dumps(payload).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
